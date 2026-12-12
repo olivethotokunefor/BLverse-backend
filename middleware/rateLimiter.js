@@ -1,6 +1,6 @@
 const rateLimit = require('express-rate-limit');
 
-// Helper: build a standard rate limiter
+// Helper: build a standard rate limiter (uses express-rate-limit's default IPv6-safe keyGenerator)
 const make = (windowMinutes, max, message) =>
   rateLimit({
     windowMs: windowMinutes * 60 * 1000,
@@ -8,8 +8,6 @@ const make = (windowMinutes, max, message) =>
     standardHeaders: true, // Return rate limit info in RateLimit-* headers
     legacyHeaders: false,
     message: { message },
-    // Use the real client IP even behind Render/Netlify proxy (server.js sets trust proxy)
-    keyGenerator: (req) => req.ip,
   });
 
 // Strict: login / register — prevent brute-force & spam accounts

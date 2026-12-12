@@ -72,7 +72,12 @@ app.use((req, res, next) => {
   next();
 });
 
-// Rate limiting (general — before routes)\nconst { apiGeneral } = require('./middleware/rateLimiter');\napp.use('/api', apiGeneral);\n\n// Body parsers\napp.use(express.json());
+// Rate limiting (general - before routes)
+const { apiGeneral } = require('./middleware/rateLimiter');
+app.use('/api', apiGeneral);
+
+// Body parsers
+app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 // Static uploads
