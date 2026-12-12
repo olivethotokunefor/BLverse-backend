@@ -41,6 +41,16 @@ const userSchema = new mongoose.Schema({
     favoriteDramas: [String],
     favoriteShips: [String]
   },
+  followers: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+  following: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+  onboardingCompleted: {
+    type: Boolean,
+    default: false,
+  },
+  preferences: {
+    favoriteCountries: { type: [String], default: [] },
+    favoriteGenres: { type: [String], default: [] },
+  },
   role: {
     type: String,
     enum: ['user', 'admin'],
@@ -56,8 +66,12 @@ const userSchema = new mongoose.Schema({
   }
 });
 
-// Hash password before saving
+userSchema.index({ followers: 1 });
+userSchema.index({ following: 1 });
+
+// Hash password if modified and keep updatedAt fresh
 userSchema.pre('save', async function() {
+  this.updatedAt = Date.now();
   if (!this.isModified('password')) return;
 
   const salt = await bcrypt.genSalt(10);

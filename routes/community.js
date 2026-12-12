@@ -2,12 +2,15 @@
 const express = require('express');
 const router = express.Router();
 const { protect } = require('../middleware/auth');
-const { communityPost } = require('../middleware/rateLimiter');
+const { communityPost, shipVote } = require('../middleware/rateLimiter');
 const {
   getPosts,
+  getPost,
   createPost,
   toggleLike,
+  votePoll,
   getComments,
+  getCommentById,
   createComment,
   updatePost,
   deletePost,
@@ -18,10 +21,9 @@ const {
   getFeed,
   getReplies,
   createReply,
+  toggleCommentLike,
 } = require('../controllers/communityController');
-const communityController = require('../controllers/communityController');
 const multer = require('multer');
-const path = require('path');
 
 // Multer setup for image uploads: use memory storage so we can upload to Cloudinary/GridFS
 const storage = multer.memoryStorage();
@@ -34,28 +36,20 @@ const fileFilter = (req, file, cb) => {
 
 const upload = multer({ storage, fileFilter, limits: { fileSize: 20 * 1024 * 1024 } });
 
-// Server-Sent Events stream for realtime updates (no auth for now)
+// Server-Sent Events stream for realtime updates
 router.get('/stream', stream);
 
 // Public feed (view-only): allow unauthenticated users to read posts
 router.get('/feed', getFeed);
 
 // Public: single post lookup for deep linking and previews
-router.get('/posts/:postId', (req, res, next) => {
-  const fn = communityController.getPost;
-  if (typeof fn === 'function') return fn(req, res, next);
-  return res.status(501).json({ message: 'getPost not available' });
-});
+router.get('/posts/:postId', getPost);
 
 // Public: view comments without auth
 router.get('/posts/:postId/comments', getComments);
 
 // Public: lookup single comment metadata (post/parent) for deep linking
-router.get('/comments/:commentId', (req, res, next) => {
-  const fn = communityController.getCommentById;
-  if (typeof fn === 'function') return fn(req, res, next);
-  return res.status(501).json({ message: 'getCommentById not available' });
-});
+router.get('/comments/:commentId', getCommentById);
 
 // Public: get replies
 router.get('/comments/:commentId/replies', getReplies);
@@ -68,6 +62,7 @@ router.route('/posts')
   .post(communityPost, createPost);
 
 router.post('/posts/:postId/likes/toggle', toggleLike);
+router.post('/posts/:postId/poll/vote', shipVote, votePoll);
 
 // Comments: POST under auth
 router.route('/posts/:postId/comments')
@@ -88,10 +83,6 @@ router.post('/posts/:postId/image', upload.single('image'), attachPostImage);
 router.post('/comments/:commentId/replies', createReply);
 
 // Comment/Reply likes
-router.post('/comments/:commentId/likes/toggle', (req, res, next) => {
-  const fn = communityController.toggleCommentLike;
-  if (typeof fn === 'function') return fn(req, res, next);
-  return res.status(501).json({ message: 'toggleCommentLike not available' });
-});
+router.post('/comments/:commentId/likes/toggle', toggleCommentLike);
 
 module.exports = router;

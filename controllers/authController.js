@@ -134,7 +134,9 @@ exports.register = async (req, res) => {
       _id: user._id,
       username: user.username,
       email: user.email,
-      role: user.role
+      role: user.role,
+      onboardingCompleted: !!user.onboardingCompleted,
+      preferences: user.preferences || { favoriteCountries: [], favoriteGenres: [] },
     });
   } catch (error) {
     console.error('Registration error:', error);
@@ -212,6 +214,8 @@ exports.login = async (req, res) => {
       username: user.username,
       email: user.email,
       role: user.role,
+      onboardingCompleted: !!user.onboardingCompleted,
+      preferences: user.preferences || { favoriteCountries: [], favoriteGenres: [] },
       token
     });
   } catch (error) {

@@ -8,20 +8,25 @@ const {
   updateProfile,
   deleteUser,
   searchUsers,
+  getSuggestedUsers,
+  completeOnboarding,
+  toggleFollow,
 } = require('../controllers/userController');
 const { trackProfileView } = require('../controllers/notificationsController');
 
 // Protected routes
 router.use(protect);
 
-// User profile routes
+// Specific named routes MUST come before /:id
 router.route('/profile')
   .put(profileValidator, updateProfile);
 
-// User search
 router.get('/search', searchUsers);
+router.get('/suggested', getSuggestedUsers);
+router.put('/onboarding', completeOnboarding);
 
-// Track profile views (named viewers)
+// Social actions
+router.post('/:id/follow', toggleFollow);
 router.post('/:id/profile-view', trackProfileView);
 
 router.route('/:id')
