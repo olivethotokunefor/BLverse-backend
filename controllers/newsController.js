@@ -21,7 +21,10 @@ const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 let NEWS_CACHE = { at: 0, articles: [] };
 
 async function fetchText(url) {
-  const res = await fetchAny(url, { headers: { 'User-Agent': 'BLverseBot/1.0 (+https://example.com)' } });
+  const res = await fetchAny(url, {
+    headers: { 'User-Agent': 'BLverseBot/1.0 (+https://bl-verse.netlify.app)' },
+    signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(4500) : undefined,
+  });
   if (!res.ok) throw new Error(`Fetch failed ${res.status} for ${url}`);
   return await res.text();
 }
@@ -126,36 +129,17 @@ exports.scrapeNews = async (req, res) => {
     for (const r of results) {
       if (r.status === 'fulfilled') articles.push(...r.value);
     }
-    // Prefer og:image for BoysLoveInsider items (hotlink protection)
-    for (const art of articles) {
-      if (art.source === 'BoysLoveInsider' && art.link) {
+    // Enrich missing/hotlink-protected og:images concurrently in a bounded batch (max 10)
+    const toEnrich = articles
+      .filter((art) => art.link && (!art.image_url || art.source === 'BoysLoveInsider' || art.source === 'The BL Xpress'))
+      .slice(0, 10);
+
+    await Promise.allSettled(
+      toEnrich.map(async (art) => {
         const og = await tryOgImage(art.link);
-        if (og) {
-          art.image_url = normalizeUrl(og, art.link);
-        }
-      }
-    }
-    // Prefer og:image for The BL Xpress items as well (CDN/hotlink issues)
-    for (const art of articles) {
-      if (art.source === 'The BL Xpress' && art.link) {
-        const og = await tryOgImage(art.link);
-        if (og) {
-          art.image_url = normalizeUrl(og, art.link);
-        }
-      }
-    }
-    // Fill a few missing images using og:image from the article page
-    let filled = 0;
-    for (const art of articles) {
-      if (!art.image_url && art.link && filled < 8) {
-        const og = await tryOgImage(art.link);
-        if (og) {
-          art.image_url = normalizeUrl(og, art.link);
-          filled++;
-        }
-      }
-      if (filled >= 8) break;
-    }
+        if (og) art.image_url = normalizeUrl(og, art.link);
+      })
+    );
     articles.sort((a, b) => new Date(b.pubDate).getTime() - new Date(a.pubDate).getTime());
 
     // Update cache
