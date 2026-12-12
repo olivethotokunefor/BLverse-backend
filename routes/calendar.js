@@ -7,8 +7,8 @@ const router = express.Router();
 function fetchHtml(url) {
   return new Promise((resolve, reject) => {
     try {
-      https
-        .get(url, (res) => {
+      const req = https
+        .get(url, { timeout: 6000 }, (res) => {
           if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
             // follow redirects
             return resolve(fetchHtml(res.headers.location));
@@ -32,6 +32,9 @@ function fetchHtml(url) {
           stream.on('error', reject);
         })
         .on('error', reject);
+      req.on('timeout', () => {
+        req.destroy(new Error('Request timed out'));
+      });
     } catch (e) {
       reject(e);
     }

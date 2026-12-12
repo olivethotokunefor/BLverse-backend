@@ -110,6 +110,7 @@ const aiChatRoutes = require('./routes/aiChat');
 const notificationsRoutes = require('./routes/notifications');
 const linkRoutes = require('./routes/link');
 const tmdbRoutes = require('./routes/tmdb');
+const watchlistRoutes = require('./routes/watchlist');
 
 app.use('/api/auth', authRoutes);
 app.use('/auth', authRoutes); // backward compatible mount if frontend omits /api
@@ -128,6 +129,7 @@ app.use('/api/ai-chat', aiChatRoutes);
 app.use('/api/notifications', notificationsRoutes);
 app.use('/api/link', linkRoutes);
 app.use('/api/tmdb', tmdbRoutes);
+app.use('/api/watchlist', watchlistRoutes);
 
 // Health
 app.get('/', (req, res) => {
