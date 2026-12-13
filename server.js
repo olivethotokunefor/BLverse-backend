@@ -118,6 +118,7 @@ const watchlistRoutes = require('./routes/watchlist');
 const picksRoutes = require('./routes/picks');
 const bingoRoutes = require('./routes/bingo');
 const watchPartyRoutes = require('./routes/watchParties');
+const moderationRoutes = require('./routes/moderation');
 
 app.use('/api/auth', authRoutes);
 app.use('/auth', authRoutes); // backward compatible mount if frontend omits /api
@@ -141,6 +142,7 @@ app.use('/api/picks', picksRoutes);
 app.use('/api/editors-picks', picksRoutes);
 app.use('/api/bingo', bingoRoutes);
 app.use('/api/watchparties', watchPartyRoutes);
+app.use('/api/moderation', moderationRoutes);
 
 // Health
 app.get('/', (req, res) => {

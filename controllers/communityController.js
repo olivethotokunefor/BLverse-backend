@@ -176,16 +176,27 @@ exports.getFeed = async (req, res) => {
     const currentUserId = getOptionalUserId(req);
 
     const q = {};
+    let blockedIds = [];
+    if (currentUserId) {
+      const meBlockDoc = await User.findById(currentUserId).select('blockedUsers').lean();
+      blockedIds = Array.isArray(meBlockDoc?.blockedUsers) ? meBlockDoc.blockedUsers : [];
+    }
+
     if (scope === 'following') {
       if (!currentUserId) {
         return res.json({ items: [], nextCursor: undefined });
       }
       const me = await User.findById(currentUserId).select('following').lean();
-      const followingIds = Array.isArray(me?.following) ? me.following : [];
+      const blockedSet = new Set(blockedIds.map(String));
+      const followingIds = (Array.isArray(me?.following) ? me.following : []).filter(
+        (id) => !blockedSet.has(String(id))
+      );
       if (followingIds.length === 0) {
         return res.json({ items: [], nextCursor: undefined });
       }
       q.user = { $in: followingIds };
+    } else if (blockedIds.length > 0) {
+      q.user = { $nin: blockedIds };
     }
     if (tag) q.tags = { $regex: new RegExp(`^${escapeRegex(tag)}$`, 'i') };
     if (category) q.category = category;

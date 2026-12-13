@@ -245,7 +245,14 @@ exports.getUserById = async (req, res) => {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    res.json(serializePublicUser(user, req.user?.id));
+    const payload = serializePublicUser(user, req.user?.id);
+    if (req.user?.id && String(user._id) !== String(req.user.id)) {
+      const me = await User.findById(req.user.id).select('blockedUsers').lean();
+      const myBlocked = Array.isArray(me?.blockedUsers) ? me.blockedUsers.map(String) : [];
+      payload.isBlockedByMe = myBlocked.includes(String(user._id));
+    }
+
+    res.json(payload);
   } catch (error) {
     console.error('Get user by ID error:', error);
     res.status(500).json({ message: 'Server error' });

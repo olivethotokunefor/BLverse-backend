@@ -190,6 +190,9 @@ exports.typing = async (req, res) => {
     const { otherUserId } = req.params;
     const { typing } = req.body || {};
     const convo = await ensureConversation(req.user.id, otherUserId);
+    if (await isBlockedBetween(req.user.id, otherUserId)) {
+      return res.status(403).json({ message: 'Messaging is unavailable because one user has blocked the other.' });
+    }
     const toNotify = convo.participants.filter((p) => String(p) !== String(req.user.id));
     notifyUsers(toNotify, 'typing', {
       conversationId: String(convo._id),
@@ -258,12 +261,28 @@ exports.getConversations = async (req, res) => {
   }
 };
 // POST /api/messages/conversations/:otherUserId
+async function isBlockedBetween(userAId, userBId) {
+  const users = await User.find({ _id: { $in: [userAId, userBId] } })
+    .select('_id blockedUsers')
+    .lean();
+  const aStr = String(userAId);
+  const bStr = String(userBId);
+  return users.some((u) => {
+    const blocked = (u.blockedUsers || []).map(String);
+    return (String(u._id) === aStr && blocked.includes(bStr)) ||
+      (String(u._id) === bStr && blocked.includes(aStr));
+  });
+}
+
 exports.getOrCreateConversation = async (req, res) => {
   try {
     const { otherUserId } = req.params;
     const other = await User.findById(otherUserId).select('_id');
     if (!other) return res.status(404).json({ message: 'User not found' });
     const convo = await ensureConversation(req.user.id, otherUserId);
+    if (await isBlockedBetween(req.user.id, otherUserId)) {
+      return res.status(403).json({ message: 'Messaging is unavailable because one user has blocked the other.' });
+    }
     res.json({ id: String(convo._id) });
   } catch (e) {
     console.error('getOrCreateConversation error', e);
@@ -322,6 +341,9 @@ exports.sendText = async (req, res) => {
     if (!content || !String(content).trim()) return res.status(400).json({ message: 'Content is required' });
 
     const convo = await ensureConversation(req.user.id, otherUserId);
+    if (await isBlockedBetween(req.user.id, otherUserId)) {
+      return res.status(403).json({ message: 'Messaging is unavailable because one user has blocked the other.' });
+    }
     const msg = await Message.create({
       conversation: convo._id,
       sender: req.user.id,
@@ -389,6 +411,9 @@ exports.sendMedia = async (req, res) => {
     }
 
     const convo = await ensureConversation(req.user.id, otherUserId);
+    if (await isBlockedBetween(req.user.id, otherUserId)) {
+      return res.status(403).json({ message: 'Messaging is unavailable because one user has blocked the other.' });
+    }
     const msg = await Message.create({
       conversation: convo._id,
       sender: req.user.id,

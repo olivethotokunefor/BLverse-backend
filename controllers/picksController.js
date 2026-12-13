@@ -322,47 +322,216 @@ async function resolveWithConcurrency(queries, apiKey, concurrency = 6) {
   return map;
 }
 
+const jwt = require('jsonwebtoken');
+const User = require('../models/User');
+const WatchlistEntry = require('../models/WatchlistEntry');
+
+async function buildEnrichedLists(force = false) {
+  if (!force && PICKS_CACHE.lists && Date.now() - PICKS_CACHE.at < CACHE_TTL_MS) {
+    return { lists: PICKS_CACHE.lists, cached: true, tmdbConfigured: Boolean(getTmdbKey()) };
+  }
+
+  const apiKey = getTmdbKey();
+  const uniqueQueries = Array.from(
+    new Set(CURATED_LISTS.flatMap((l) => l.items.map((it) => it.search || it.title)))
+  );
+
+  const metaMap = apiKey ? await resolveWithConcurrency(uniqueQueries, apiKey, 6) : new Map();
+
+  const lists = CURATED_LISTS.map((list) => ({
+    id: list.id,
+    title: list.title,
+    description: list.description,
+    tags: list.tags,
+    items: list.items.map((it) => {
+      const key = it.search || it.title;
+      const meta = metaMap.get(key) || null;
+      return {
+        title: it.title,
+        tmdbId: meta?.tmdbId ? String(meta.tmdbId) : null,
+        image: meta?.posterUrl || null,
+        rating: meta?.rating ?? null,
+        year: meta?.year || null,
+      };
+    }),
+  }));
+
+  if (apiKey) {
+    PICKS_CACHE = { at: Date.now(), lists };
+  }
+
+  return { lists, cached: false, tmdbConfigured: Boolean(apiKey) };
+}
+
 exports.getEditorsPicks = async (req, res) => {
   try {
     const force = req.query.refresh === '1';
-    if (!force && PICKS_CACHE.lists && Date.now() - PICKS_CACHE.at < CACHE_TTL_MS) {
-      return res.json({ lists: PICKS_CACHE.lists, cached: true });
-    }
-
-    const apiKey = getTmdbKey();
-    const uniqueQueries = Array.from(
-      new Set(CURATED_LISTS.flatMap((l) => l.items.map((it) => it.search || it.title)))
-    );
-
-    const metaMap = apiKey ? await resolveWithConcurrency(uniqueQueries, apiKey, 6) : new Map();
-
-    const lists = CURATED_LISTS.map((list) => ({
-      id: list.id,
-      title: list.title,
-      description: list.description,
-      tags: list.tags,
-      items: list.items.map((it) => {
-        const key = it.search || it.title;
-        const meta = metaMap.get(key) || null;
-        return {
-          title: it.title,
-          tmdbId: meta?.tmdbId ? String(meta.tmdbId) : null,
-          image: meta?.posterUrl || null,
-          rating: meta?.rating ?? null,
-          year: meta?.year || null,
-        };
-      }),
-    }));
-
-    // Cache only when TMDB was available or at least served cleanly
-    if (apiKey) {
-      PICKS_CACHE = { at: Date.now(), lists };
-    }
-
-    res.json({ lists, tmdbConfigured: Boolean(apiKey) });
+    const data = await buildEnrichedLists(force);
+    res.json(data);
   } catch (err) {
     console.error('getEditorsPicks error:', err);
     res.status(500).json({ message: 'Failed to load picks' });
+  }
+};
+
+function getOptionalUserId(req) {
+  if (req.user?.id) return String(req.user.id);
+  try {
+    const h = req.headers.authorization || '';
+    const token = h.startsWith('Bearer ') ? h.slice(7).trim() : '';
+    if (!token || !process.env.JWT_SECRET) return '';
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    return decoded?.id ? String(decoded.id) : '';
+  } catch {
+    return '';
+  }
+}
+
+exports.recommendDramas = async (req, res) => {
+  try {
+    const { query = '', region = '', trope = '', vibe = '', excludeWatchlist = true } = req.body || {};
+    const { lists } = await buildEnrichedLists(false);
+
+    const uid = getOptionalUserId(req);
+    let watchedTmdb = new Set();
+    let watchedTitles = new Set();
+    let userPrefsTokens = [];
+
+    if (uid) {
+      const [me, wl] = await Promise.all([
+        User.findById(uid).select('preferences').lean().catch(() => null),
+        WatchlistEntry.find({ user: uid }).select('tmdbId title').lean().catch(() => []),
+      ]);
+      if (excludeWatchlist) {
+        watchedTmdb = new Set((wl || []).map((w) => String(w.tmdbId)));
+        watchedTitles = new Set((wl || []).map((w) => String(w.title || '').toLowerCase()));
+      }
+      userPrefsTokens = [
+        ...(me?.preferences?.favoriteCountries || []),
+        ...(me?.preferences?.favoriteGenres || []),
+      ]
+        .map((s) => String(s).toLowerCase())
+        .filter(Boolean);
+    }
+
+    const rawText = [query, region, trope, vibe].join(' ').toLowerCase();
+    const keywords = rawText
+      .split(/[^a-z0-9]+/)
+      .map((t) => t.trim())
+      .filter((t) => t.length >= 3);
+
+    const tagAliases = {
+      thailand: 'thai',
+      korean: 'korean',
+      korea: 'korean',
+      japan: 'japanese',
+      japanese: 'japanese',
+      taiwan: 'taiwanese',
+      taiwanese: 'taiwanese',
+      enemies: 'enemies',
+      friends: 'friends',
+      cozy: 'sliceoflife',
+      slice: 'sliceoflife',
+      fluff: 'sliceoflife',
+      slow: 'slowburn',
+      angst: 'angst',
+      healing: 'angst',
+      school: 'school',
+      college: 'school',
+      university: 'school',
+      workplace: 'workplace',
+      office: 'workplace',
+      thriller: 'thriller',
+      mystery: 'thriller',
+      action: 'thriller',
+      mafia: 'thriller',
+      fantasy: 'fantasy',
+      supernatural: 'fantasy',
+      historical: 'historical',
+      period: 'historical',
+      music: 'music',
+      sports: 'sports',
+      starter: 'beginner',
+      beginner: 'beginner',
+    };
+
+    const expandedKeywords = Array.from(
+      new Set(keywords.map((k) => tagAliases[k] || k))
+    );
+
+    const byDrama = new Map();
+
+    for (const list of lists) {
+      const listSearchBlob = `${list.title} ${list.description} ${(list.tags || []).join(' ')}`.toLowerCase();
+      let listScore = 0;
+      const listReasons = [];
+
+      for (const kw of expandedKeywords) {
+        if (listSearchBlob.includes(kw)) {
+          listScore += 3;
+          listReasons.push(list.title);
+        }
+      }
+
+      if (keywords.length === 0) {
+        for (const pref of userPrefsTokens) {
+          const mapped = tagAliases[pref] || pref;
+          if (listSearchBlob.includes(mapped)) {
+            listScore += 2;
+            listReasons.push(`Matches your ${pref} preference`);
+          }
+        }
+      }
+
+      for (const item of list.items) {
+        if (excludeWatchlist) {
+          if (item.tmdbId && watchedTmdb.has(String(item.tmdbId))) continue;
+          if (watchedTitles.has(String(item.title || '').toLowerCase())) continue;
+        }
+
+        const existing = byDrama.get(item.title);
+        const itemTitleHit = expandedKeywords.some((kw) =>
+          item.title.toLowerCase().includes(kw)
+        )
+          ? 2
+          : 0;
+        const delta = listScore + itemTitleHit + (listScore === 0 && keywords.length === 0 ? 1 : 0);
+
+        if (!existing) {
+          byDrama.set(item.title, {
+            ...item,
+            score: delta,
+            reasons: Array.from(new Set(listReasons.length ? listReasons : [list.title])),
+          });
+        } else {
+          existing.score += delta;
+          for (const r of listReasons) {
+            if (!existing.reasons.includes(r)) existing.reasons.push(r);
+          }
+        }
+      }
+    }
+
+    const sorted = Array.from(byDrama.values())
+      .filter((d) => (keywords.length > 0 ? d.score > 0 : true))
+      .sort((a, b) => b.score - a.score || (b.rating || 0) - (a.rating || 0))
+      .slice(0, 6);
+
+    const fallback =
+      sorted.length > 0
+        ? sorted
+        : Array.from(byDrama.values())
+            .sort((a, b) => (b.rating || 0) - (a.rating || 0))
+            .slice(0, 6);
+
+    res.json({
+      items: fallback,
+      matchedKeywords: expandedKeywords,
+      usedFallback: sorted.length === 0,
+    });
+  } catch (err) {
+    console.error('recommendDramas error:', err);
+    res.status(500).json({ message: 'Failed to generate recommendations' });
   }
 };
 
