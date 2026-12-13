@@ -26,6 +26,12 @@ const userSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
+  verifiedAt: {
+    type: Date,
+  },
+  lastVerifiedToken: {
+    type: String,
+  },
   verificationToken: {
     type: String,
   },

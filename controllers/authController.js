@@ -2,7 +2,7 @@ const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const User = require('../models/User');
 const { validationResult } = require('express-validator');
-const { sendVerificationEmail, sendPasswordResetEmail } = require('../services/emailService');
+const { sendEmail, sendVerificationEmail, sendPasswordResetEmail } = require('../services/emailService');
 
 // Generate JWT Token
 const generateToken = (user) => {
@@ -20,7 +20,11 @@ exports.emailTest = async (req, res) => {
   try {
     const to = (req.body && req.body.to) || req.user?.email;
     if (!to) return res.status(400).json({ message: 'Recipient email required' });
-    const info = await sendTestEmail(to);
+    const info = await sendEmail({
+      to,
+      subject: 'BLverse Test Email',
+      html: '<p>Your BLverse Brevo email configuration is working.</p>',
+    });
     return res.json({ ok: true, messageId: info?.messageId, response: info?.response });
   } catch (error) {
     const msg = (error && error.message) || 'Email test failed';
@@ -39,8 +43,8 @@ exports.resendVerification = async (req, res) => {
     const normalized = String(email).trim().toLowerCase();
     const user = await User.findOne({ email: normalized });
     if (!user) return res.status(404).json({ message: 'User not found' });
-    if (user.isVerified) {
-      return res.status(200).json({ message: 'Account is already verified. Please log in.' });
+    if (user.verifiedAt) {
+      return res.status(200).json({ message: 'Email is already verified. Please log in.' });
     }
 
     user.verificationToken = crypto.randomBytes(32).toString('hex');
@@ -51,6 +55,9 @@ exports.resendVerification = async (req, res) => {
       await sendVerificationEmail(user.email, user.verificationToken);
     } catch (emailError) {
       console.error('Failed to resend verification email:', emailError);
+      return res.status(502).json({
+        message: emailError?.message || 'Could not send verification email right now. Check email configuration.',
+      });
     }
 
     return res.status(200).json({
@@ -152,34 +159,56 @@ exports.register = async (req, res) => {
 // @access  Public
 exports.verifyEmail = async (req, res) => {
   try {
-    const { token } = req.body;
+    const rawToken = req.body?.token || req.query?.token;
+    const token = typeof rawToken === 'string' ? rawToken.trim() : '';
 
     if (!token) {
       return res.status(400).json({ message: 'Verification token is required' });
     }
 
-    // Find user by verification token and check expiry
+    // Find user by active token OR idempotently match an already-verified token (guards StrictMode/double-clicks/email scanners)
     const user = await User.findOne({
-      verificationToken: token,
-      verificationTokenExpires: { $gt: new Date() },
+      $or: [
+        {
+          verificationToken: token,
+          verificationTokenExpires: { $gt: new Date() },
+        },
+        {
+          lastVerifiedToken: token,
+          isVerified: true,
+        },
+      ],
     });
 
     if (!user) {
       return res.status(400).json({ message: 'Invalid or expired verification token' });
     }
 
-    user.isVerified = true;
-    user.verificationToken = undefined;
-    user.verificationTokenExpires = undefined;
+    const alreadyVerified = Boolean(user.verifiedAt && user.lastVerifiedToken === token);
+    if (!alreadyVerified) {
+      user.isVerified = true;
+      user.verifiedAt = new Date();
+      user.lastVerifiedToken = token;
+      user.verificationToken = undefined;
+      user.verificationTokenExpires = undefined;
+      await user.save();
+    }
 
-    await user.save();
-
-    // Optionally, issue a JWT on successful verification
     const authToken = generateToken(user);
 
     res.json({
       message: 'Email verified successfully.',
+      alreadyVerified,
       token: authToken,
+      user: {
+        _id: user._id,
+        username: user.username,
+        email: user.email,
+        role: user.role,
+        isVerified: true,
+        onboardingCompleted: !!user.onboardingCompleted,
+        preferences: user.preferences || { favoriteCountries: [], favoriteGenres: [] },
+      },
     });
   } catch (error) {
     console.error('Verify email error:', error);

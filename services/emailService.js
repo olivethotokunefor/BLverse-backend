@@ -40,14 +40,19 @@ async function sendEmail({ to, subject, html, text }) {
     console.log('✅ Email sent successfully to:', to);
     return result;
   } catch (error) {
-    console.error('❌ Brevo email error:', error);
+    console.error('❌ Brevo email error:', error?.response?.body || error?.message || error);
     throw error;
   }
 }
 
+function getClientBaseUrl() {
+  const raw = process.env.CLIENT_URL || 'https://bl-verse.netlify.app';
+  return String(raw).trim().replace(/\/+$/, '');
+}
+
 // Send verification email
 async function sendVerificationEmail(email, verificationToken) {
-  const verificationLink = `${process.env.CLIENT_URL}/verify-email?token=${verificationToken}`;
+  const verificationLink = `${getClientBaseUrl()}/verify-email?token=${encodeURIComponent(verificationToken)}`;
   
   return sendEmail({
     to: email,
@@ -57,8 +62,8 @@ async function sendVerificationEmail(email, verificationToken) {
         <h2>Welcome to BLverse!</h2>
         <p>Please verify your email address by clicking the button below:</p>
         <a href="${verificationLink}" 
-           style="display: inline-block; padding: 12px 24px; background-color: #4F46E5; 
-                  color: white; text-decoration: none; border-radius: 6px; margin: 20px 0;">
+           style="display: inline-block; padding: 12px 24px; background-color: #C2255C; 
+                  color: white; text-decoration: none; border-radius: 8px; margin: 20px 0; font-weight: 600;">
           Verify Email
         </a>
         <p>Or copy and paste this link:</p>
@@ -73,7 +78,7 @@ async function sendVerificationEmail(email, verificationToken) {
 
 // Send password reset email
 async function sendPasswordResetEmail(email, resetToken) {
-  const resetLink = `${process.env.CLIENT_URL}/reset-password?token=${resetToken}`;
+  const resetLink = `${getClientBaseUrl()}/reset-password?token=${encodeURIComponent(resetToken)}`;
   
   return sendEmail({
     to: email,
@@ -83,8 +88,8 @@ async function sendPasswordResetEmail(email, resetToken) {
         <h2>Password Reset Request</h2>
         <p>You requested to reset your password. Click the button below to proceed:</p>
         <a href="${resetLink}" 
-           style="display: inline-block; padding: 12px 24px; background-color: #4F46E5; 
-                  color: white; text-decoration: none; border-radius: 6px; margin: 20px 0;">
+           style="display: inline-block; padding: 12px 24px; background-color: #C2255C; 
+                  color: white; text-decoration: none; border-radius: 8px; margin: 20px 0; font-weight: 600;">
           Reset Password
         </a>
         <p>Or copy and paste this link:</p>

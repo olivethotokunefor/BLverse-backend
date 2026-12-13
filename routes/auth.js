@@ -8,6 +8,7 @@ const { register, login, getMe, verifyEmail, resendVerification, emailTest } = r
 // Public routes — rate-limited
 router.post('/register', authStrict, registerValidator, register);
 router.post('/login', authStrict, loginValidator, login);
+router.get('/verify-email', authModerate, verifyEmail);
 router.post('/verify-email', authModerate, verifyEmail);
 router.post('/resend-verification', authModerate, resendVerification);
 
