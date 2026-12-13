@@ -4,7 +4,7 @@ const multer = require('multer');
 const router = express.Router();
 const { protect } = require('../middleware/auth');
 const { listWorks, getWork, getChapter, giveKudos, toggleBookmark, createWork, addChapter, facets, uploadCover, listChapters, getEntireWork, updateWork, deleteWork, updateChapter, deleteChapter, recordHit } = require('../controllers/worksController');
-const { listChapterComments, createChapterComment, toggleWorkCommentLike, updateWorkComment, deleteWorkComment } = require('../controllers/workCommentsController');
+const { listChapterComments, createChapterComment, toggleWorkCommentLike, updateWorkComment, deleteWorkComment, getParagraphReactions, toggleParagraphReaction } = require('../controllers/workCommentsController');
 
 // Use memory storage so controller can upload to Cloudinary/GridFS
 const upload = multer({ storage: multer.memoryStorage() });
@@ -24,6 +24,8 @@ router.post('/:workId/chapters/:number/comments', protect, createChapterComment)
 router.post('/comments/:commentId/likes/toggle', protect, toggleWorkCommentLike);
 router.put('/comments/:commentId', protect, updateWorkComment);
 router.delete('/comments/:commentId', protect, deleteWorkComment);
+router.get('/:workId/chapters/:number/paragraph-reactions', getParagraphReactions);
+router.post('/:workId/chapters/:number/paragraph-reactions', protect, toggleParagraphReaction);
 router.post('/:workId/hit', recordHit);
 
 // Auth required actions

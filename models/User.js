@@ -50,6 +50,11 @@ const userSchema = new mongoose.Schema({
   preferences: {
     favoriteCountries: { type: [String], default: [] },
     favoriteGenres: { type: [String], default: [] },
+    weeklyDigest: { type: Boolean, default: true },
+  },
+  lastDigestWeekKey: {
+    type: String,
+    default: '',
   },
   role: {
     type: String,

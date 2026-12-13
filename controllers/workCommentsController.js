@@ -2,6 +2,8 @@ const mongoose = require('mongoose');
 const Work = require('../models/Work');
 const WorkComment = require('../models/WorkComment');
 const WorkCommentLike = require('../models/WorkCommentLike');
+const ParagraphReaction = require('../models/ParagraphReaction');
+const jwt = require('jsonwebtoken');
 const { createNotification, createMentionNotifications } = require('./notificationsController');
 
 function toIso(d) {
@@ -269,5 +271,101 @@ exports.deleteWorkComment = async (req, res) => {
   } catch (e) {
     console.error('deleteWorkComment error', e);
     return res.status(500).json({ message: 'Server error' });
+  }
+};
+
+function getOptionalUserId(req) {
+  if (req.user?.id) return String(req.user.id);
+  try {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+    if (!token || !process.env.JWT_SECRET) return '';
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    return decoded?.id ? String(decoded.id) : '';
+  } catch {
+    return '';
+  }
+}
+
+exports.getParagraphReactions = async (req, res) => {
+  try {
+    const { workId, number } = req.params;
+    const chapterNumber = Math.max(parseInt(number, 10) || 1, 1);
+    if (!mongoose.isValidObjectId(workId)) return res.status(400).json({ message: 'Invalid work id' });
+
+    const uid = getOptionalUserId(req);
+    const docs = await ParagraphReaction.find({ work: workId, chapterNumber }).lean();
+
+    const byParagraph = {};
+    for (const r of docs) {
+      const idx = String(r.paragraphIndex);
+      if (!byParagraph[idx]) {
+        byParagraph[idx] = { counts: {}, mine: [] };
+      }
+      byParagraph[idx].counts[r.reactionType] = (byParagraph[idx].counts[r.reactionType] || 0) + 1;
+      if (uid && String(r.user) === uid) {
+        byParagraph[idx].mine.push(r.reactionType);
+      }
+    }
+
+    res.json({ byParagraph });
+  } catch (e) {
+    console.error('getParagraphReactions error', e);
+    res.status(500).json({ message: 'Server error' });
+  }
+};
+
+exports.toggleParagraphReaction = async (req, res) => {
+  try {
+    const { workId, number } = req.params;
+    const chapterNumber = Math.max(parseInt(number, 10) || 1, 1);
+    const paragraphIndex = parseInt(req.body?.paragraphIndex, 10);
+    const reactionType = String(req.body?.reactionType || '').trim();
+    const allowed = new Set(['love', 'swoon', 'angst', 'funny', 'gasp']);
+
+    if (!mongoose.isValidObjectId(workId)) return res.status(400).json({ message: 'Invalid work id' });
+    if (isNaN(paragraphIndex) || paragraphIndex < 0) {
+      return res.status(400).json({ message: 'Valid paragraphIndex is required' });
+    }
+    if (!allowed.has(reactionType)) {
+      return res.status(400).json({ message: 'Invalid reactionType' });
+    }
+
+    const query = {
+      work: workId,
+      chapterNumber,
+      paragraphIndex,
+      user: req.user.id,
+      reactionType,
+    };
+
+    const existing = await ParagraphReaction.findOne(query);
+    let active = false;
+    if (existing) {
+      await ParagraphReaction.deleteOne({ _id: existing._id });
+      active = false;
+    } else {
+      await ParagraphReaction.create(query);
+      active = true;
+    }
+
+    const updatedDocs = await ParagraphReaction.find({
+      work: workId,
+      chapterNumber,
+      paragraphIndex,
+    }).lean();
+
+    const counts = {};
+    const mine = [];
+    const uid = String(req.user.id);
+    for (const r of updatedDocs) {
+      counts[r.reactionType] = (counts[r.reactionType] || 0) + 1;
+      if (String(r.user) === uid) mine.push(r.reactionType);
+    }
+
+    res.json({ ok: true, paragraphIndex, active, counts, mine });
+  } catch (e) {
+    console.error('toggleParagraphReaction error', e);
+    res.status(500).json({ message: 'Server error' });
   }
 };

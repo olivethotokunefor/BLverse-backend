@@ -14,7 +14,11 @@ function serializePublicUser(u, currentUserId) {
     email: isMe ? u.email : undefined,
     role: u.role,
     profile: u.profile || {},
-    preferences: u.preferences || { favoriteCountries: [], favoriteGenres: [] },
+    preferences: {
+      favoriteCountries: u.preferences?.favoriteCountries || [],
+      favoriteGenres: u.preferences?.favoriteGenres || [],
+      weeklyDigest: u.preferences?.weeklyDigest !== false,
+    },
     onboardingCompleted: isMe ? !!u.onboardingCompleted : undefined,
     followersCount: followers.length,
     followingCount: following.length,
@@ -253,7 +257,7 @@ exports.getUserById = async (req, res) => {
 // @access  Private
 exports.updateProfile = async (req, res) => {
   try {
-    let { fullName, bio, location, avatar, country, favoriteDramas, favoriteShips } = req.body;
+    let { fullName, bio, location, avatar, country, favoriteDramas, favoriteShips, weeklyDigest } = req.body;
     if (typeof favoriteDramas === 'string') {
       favoriteDramas = favoriteDramas
         .split(',')
@@ -282,6 +286,13 @@ exports.updateProfile = async (req, res) => {
       favoriteDramas: Array.isArray(favoriteDramas) ? favoriteDramas : (existing.favoriteDramas || []),
       favoriteShips: Array.isArray(favoriteShips) ? favoriteShips : (existing.favoriteShips || []),
     };
+
+    if (typeof weeklyDigest === 'boolean') {
+      user.preferences = {
+        ...(user.preferences || {}),
+        weeklyDigest,
+      };
+    }
 
     const updatedUser = await user.save();
     res.json(serializePublicUser(updatedUser, req.user.id));

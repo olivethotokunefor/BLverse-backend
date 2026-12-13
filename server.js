@@ -80,6 +80,10 @@ app.use('/api', apiGeneral);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
+// Global XSS / HTML input sanitization
+const { sanitizeMiddleware } = require('./middleware/sanitize');
+app.use(sanitizeMiddleware);
+
 // Static uploads
 const uploadsDir = path.join(__dirname, 'uploads');
 if (!fs.existsSync(uploadsDir)) {
@@ -111,6 +115,9 @@ const notificationsRoutes = require('./routes/notifications');
 const linkRoutes = require('./routes/link');
 const tmdbRoutes = require('./routes/tmdb');
 const watchlistRoutes = require('./routes/watchlist');
+const picksRoutes = require('./routes/picks');
+const bingoRoutes = require('./routes/bingo');
+const watchPartyRoutes = require('./routes/watchParties');
 
 app.use('/api/auth', authRoutes);
 app.use('/auth', authRoutes); // backward compatible mount if frontend omits /api
@@ -130,6 +137,10 @@ app.use('/api/notifications', notificationsRoutes);
 app.use('/api/link', linkRoutes);
 app.use('/api/tmdb', tmdbRoutes);
 app.use('/api/watchlist', watchlistRoutes);
+app.use('/api/picks', picksRoutes);
+app.use('/api/editors-picks', picksRoutes);
+app.use('/api/bingo', bingoRoutes);
+app.use('/api/watchparties', watchPartyRoutes);
 
 // Health
 app.get('/', (req, res) => {
@@ -161,11 +172,18 @@ io.on('connection', (socket) => {
     (socket.handshake.auth && socket.handshake.auth.token) ||
     (socket.handshake.query && socket.handshake.query.token);
   // REST endpoints handle auth; sockets can join rooms as needed
+  socket.on('join_watchparty', (partyId) => {
+    if (partyId) socket.join(`watchparty:${partyId}`);
+  });
+  socket.on('leave_watchparty', (partyId) => {
+    if (partyId) socket.leave(`watchparty:${partyId}`);
+  });
   socket.on('join_conversation', (conversationId) => {
     if (conversationId) socket.join(String(conversationId));
   });
   socket.on('join_user', (userId) => {
     if (userId) socket.join(String(userId));
+
   });
 });
 
@@ -179,7 +197,21 @@ server.listen(PORT, '0.0.0.0', () => {
 if (process.env.MONGODB_URI) {
   mongoose
     .connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 10000 })
-    .then(() => console.log('✅ Connected to MongoDB'))
+    .then(() => {
+      console.log('✅ Connected to MongoDB');
+      const { ensureCurrentWeek } = require('./controllers/shipController');
+      const { runWeeklyDigestJob } = require('./services/digestService');
+      const runScheduledMaintenance = async () => {
+        try {
+          await ensureCurrentWeek();
+          await runWeeklyDigestJob({ forceDayCheck: true });
+        } catch (err) {
+          console.warn('Scheduled maintenance warning:', err?.message);
+        }
+      };
+      void runScheduledMaintenance();
+      setInterval(() => void runScheduledMaintenance(), 60 * 60 * 1000);
+    })
     .catch((err) =>
       console.warn('⚠️ MongoDB connection failed (server still running):', err.message)
     );
