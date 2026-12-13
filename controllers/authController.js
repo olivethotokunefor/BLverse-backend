@@ -43,8 +43,8 @@ exports.resendVerification = async (req, res) => {
     const normalized = String(email).trim().toLowerCase();
     const user = await User.findOne({ email: normalized });
     if (!user) return res.status(404).json({ message: 'User not found' });
-    if (user.verifiedAt) {
-      return res.status(200).json({ message: 'Email is already verified. Please log in.' });
+    if (user.isVerified) {
+      return res.status(200).json({ message: 'Account is already verified. Please log in.' });
     }
 
     user.verificationToken = crypto.randomBytes(32).toString('hex');
@@ -61,7 +61,7 @@ exports.resendVerification = async (req, res) => {
     }
 
     return res.status(200).json({
-      message: 'Verification email resent. Please check your inbox.',
+      message: 'Verification email resent. Please check your inbox and spam folder.',
     });
   } catch (error) {
     console.error('Resend verification error:', error);
@@ -108,42 +108,38 @@ exports.register = async (req, res) => {
       username = candidate;
     }
 
-    // Create verification token (for future email verification if needed)
+    // Create verification token
     const verificationToken = crypto.randomBytes(32).toString('hex');
     const verificationTokenExpires = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
 
-    // Create new user - AUTO-VERIFIED
+    // Create new user (requires email verification before login)
     user = new User({
       username,
       email,
       password,
-      isVerified: true, // ✅ Auto-verify on signup
+      isVerified: false,
       verificationToken,
-      verificationTokenExpires
+      verificationTokenExpires,
     });
 
     await user.save();
 
-    // Try to send verification email (optional, won't block signup)
+    // Send verification email; roll back if sending fails so the account isn't stranded
     try {
       await sendVerificationEmail(user.email, verificationToken);
     } catch (emailError) {
       console.error('Failed to send verification email:', emailError);
-      // Continue anyway - user is already verified
+      await User.deleteOne({ _id: user._id }).catch(() => {});
+      return res.status(502).json({
+        message: 'Could not send verification email right now. Please check your email address and try again.',
+      });
     }
 
-    // Generate JWT token and return user data
-    const token = generateToken(user);
-
     res.status(201).json({
-      message: `Registration successful! Welcome @${username}`,
-      token: token,
-      _id: user._id,
-      username: user.username,
+      requiresVerification: true,
+      message: 'Account created! Please check your inbox (and spam folder) and click the verification link to continue.',
       email: user.email,
-      role: user.role,
-      onboardingCompleted: !!user.onboardingCompleted,
-      preferences: user.preferences || { favoriteCountries: [], favoriteGenres: [] },
+      username: user.username,
     });
   } catch (error) {
     console.error('Registration error:', error);
@@ -221,7 +217,8 @@ exports.verifyEmail = async (req, res) => {
 // @access  Public
 exports.login = async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = req.body?.password;
 
     // Check if user exists
     const user = await User.findOne({ email });
@@ -233,6 +230,14 @@ exports.login = async (req, res) => {
     const isMatch = await user.comparePassword(password);
     if (!isMatch) {
       return res.status(400).json({ message: 'Invalid credentials' });
+    }
+
+    if (!user.isVerified) {
+      return res.status(403).json({
+        requiresVerification: true,
+        email: user.email,
+        message: 'Please verify your email address before logging in. Check your inbox or spam folder.',
+      });
     }
 
     // Generate token
@@ -250,6 +255,95 @@ exports.login = async (req, res) => {
   } catch (error) {
     console.error('Login error:', error);
     res.status(500).json({ message: 'Server error' });
+  }
+};
+
+// @desc    Request password reset email
+// @route   POST /api/auth/forgot-password
+// @access  Public
+exports.forgotPassword = async (req, res) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!email) {
+      return res.status(400).json({ message: 'Please enter your email address' });
+    }
+
+    const genericMsg =
+      'If an account exists for that email, a password reset link has been sent. Please check your inbox and spam folder.';
+
+    const user = await User.findOne({ email });
+    if (!user) {
+      return res.json({ message: genericMsg });
+    }
+
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const hashedToken = crypto.createHash('sha256').update(rawToken).digest('hex');
+
+    user.resetPasswordToken = hashedToken;
+    user.resetPasswordExpires = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+    await user.save();
+
+    try {
+      await sendPasswordResetEmail(user.email, rawToken);
+    } catch (emailError) {
+      console.error('Forgot password email error:', emailError);
+      user.resetPasswordToken = undefined;
+      user.resetPasswordExpires = undefined;
+      await user.save().catch(() => {});
+      return res.status(502).json({
+        message: 'Could not send reset email right now. Please try again shortly.',
+      });
+    }
+
+    return res.json({ message: genericMsg });
+  } catch (error) {
+    console.error('Forgot password error:', error);
+    return res.status(500).json({ message: 'Server error' });
+  }
+};
+
+// @desc    Reset password using emailed token
+// @route   POST /api/auth/reset-password
+// @access  Public
+exports.resetPassword = async (req, res) => {
+  try {
+    const rawToken = String(req.body?.token || '').trim();
+    const newPassword = String(req.body?.password || req.body?.newPassword || '');
+
+    if (!rawToken) {
+      return res.status(400).json({ message: 'Reset token is required' });
+    }
+    if (newPassword.length < 6) {
+      return res.status(400).json({ message: 'Password must be at least 6 characters' });
+    }
+
+    const hashedToken = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const user = await User.findOne({
+      resetPasswordToken: hashedToken,
+      resetPasswordExpires: { $gt: new Date() },
+    });
+
+    if (!user) {
+      return res.status(400).json({ message: 'Invalid or expired password reset link' });
+    }
+
+    user.password = newPassword;
+    user.resetPasswordToken = undefined;
+    user.resetPasswordExpires = undefined;
+    // Proving inbox ownership via reset email also verifies the email
+    if (!user.isVerified) {
+      user.isVerified = true;
+      user.verifiedAt = new Date();
+      user.verificationToken = undefined;
+      user.verificationTokenExpires = undefined;
+    }
+
+    await user.save();
+
+    return res.json({ message: 'Password reset successfully. You can now log in with your new password.' });
+  } catch (error) {
+    console.error('Reset password error:', error);
+    return res.status(500).json({ message: 'Server error' });
   }
 };
 
