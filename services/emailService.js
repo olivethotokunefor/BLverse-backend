@@ -1,59 +1,77 @@
-const brevo = require('@getbrevo/brevo');
-
-// Initialize Brevo API instance with error handling
-let apiInstance = null;
-
-try {
-  if (!process.env.BREVO_API_KEY) {
-    console.warn('⚠️ WARNING: BREVO_API_KEY not set. Email functionality disabled.');
-  } else {
-    apiInstance = new brevo.TransactionalEmailsApi();
-    apiInstance.setApiKey(
-      brevo.TransactionalEmailsApiApiKeys.apiKey,
-      process.env.BREVO_API_KEY
-    );
-    console.log('✅ Brevo email service initialized');
-  }
-} catch (error) {
-  console.error('❌ Failed to initialize Brevo:', error.message);
-}
-
-async function sendEmail({ to, subject, html, text }) {
-  if (!apiInstance) {
-    console.error('❌ Email service not initialized. Check BREVO_API_KEY.');
-    throw new Error('Email service not available');
-  }
-
-  try {
-    const sendSmtpEmail = {
-      sender: { 
-        email: process.env.EMAIL_FROM || 'noreply@blverse.com',
-        name: 'BLverse' 
-      },
-      to: [{ email: to }],
-      subject: subject,
-      htmlContent: html,
-      textContent: text || undefined
-    };
-
-    const result = await apiInstance.sendTransacEmail(sendSmtpEmail);
-    console.log('✅ Email sent successfully to:', to);
-    return result;
-  } catch (error) {
-    console.error('❌ Brevo email error:', error?.response?.body || error?.message || error);
-    throw error;
-  }
+function cleanEnv(val) {
+  if (typeof val !== 'string') return '';
+  return val.trim().replace(/^["']|["']$/g, '').trim();
 }
 
 function getClientBaseUrl() {
-  const raw = process.env.CLIENT_URL || 'https://bl-verse.netlify.app';
-  return String(raw).trim().replace(/\/+$/, '');
+  const raw = cleanEnv(process.env.CLIENT_URL) || 'https://bl-verse.netlify.app';
+  return raw.replace(/\/+$/, '');
+}
+
+async function sendEmail({ to, subject, html, text }) {
+  const apiKey = cleanEnv(process.env.BREVO_API_KEY);
+  const fromEmail = cleanEnv(process.env.EMAIL_FROM) || 'noreply@blverse.com';
+
+  if (!apiKey) {
+    throw new Error('BREVO_API_KEY is not set on the backend server.');
+  }
+
+  const payload = {
+    sender: {
+      email: fromEmail,
+      name: 'BLverse',
+    },
+    to: [{ email: to }],
+    subject,
+    htmlContent: html,
+    ...(text ? { textContent: text } : {}),
+  };
+
+  const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      accept: 'application/json',
+      'content-type': 'application/json',
+      'api-key': apiKey,
+    },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(12000),
+  });
+
+  let data = null;
+  try {
+    data = await resp.json();
+  } catch {}
+
+  if (!resp.ok) {
+    const brevoMsg = data?.message || data?.code || `HTTP ${resp.status}`;
+    console.error('❌ Brevo API error:', resp.status, data || brevoMsg);
+    if (resp.status === 401 && /ip/i.test(brevoMsg)) {
+      throw new Error(
+        `Brevo blocked server IP (${brevoMsg}). Disable Authorized IPs restriction in Brevo Security settings.`
+      );
+    }
+    if (resp.status === 401) {
+      throw new Error(`Brevo API key rejected (${brevoMsg}). Check BREVO_API_KEY in Render.`);
+    }
+    if (/sender/i.test(brevoMsg)) {
+      throw new Error(
+        `Brevo rejected sender "${fromEmail}" (${brevoMsg}). Set EMAIL_FROM to a verified sender in Brevo.`
+      );
+    }
+    throw new Error(`Email service error (${resp.status}): ${brevoMsg}`);
+  }
+
+  console.log('✅ Email sent successfully to:', to, 'messageId:', data?.messageId || 'ok');
+  return data;
 }
 
 // Send verification email
 async function sendVerificationEmail(email, verificationToken) {
-  const verificationLink = `${getClientBaseUrl()}/verify-email?token=${encodeURIComponent(verificationToken)}`;
-  
+  const verificationLink = `${getClientBaseUrl()}/verify-email?token=${encodeURIComponent(
+    verificationToken
+  )}`;
+
   return sendEmail({
     to: email,
     subject: 'Verify Your BLverse Email',
@@ -72,14 +90,14 @@ async function sendVerificationEmail(email, verificationToken) {
           If you didn't create this account, you can safely ignore this email.
         </p>
       </div>
-    `
+    `,
   });
 }
 
 // Send password reset email
 async function sendPasswordResetEmail(email, resetToken) {
   const resetLink = `${getClientBaseUrl()}/reset-password?token=${encodeURIComponent(resetToken)}`;
-  
+
   return sendEmail({
     to: email,
     subject: 'Reset Your BLverse Password',
@@ -98,12 +116,12 @@ async function sendPasswordResetEmail(email, resetToken) {
           This link will expire in 1 hour. If you didn't request this, please ignore this email.
         </p>
       </div>
-    `
+    `,
   });
 }
 
 module.exports = {
   sendEmail,
   sendVerificationEmail,
-  sendPasswordResetEmail
+  sendPasswordResetEmail,
 };

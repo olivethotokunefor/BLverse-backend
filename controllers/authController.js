@@ -131,7 +131,7 @@ exports.register = async (req, res) => {
       console.error('Failed to send verification email:', emailError);
       await User.deleteOne({ _id: user._id }).catch(() => {});
       return res.status(502).json({
-        message: 'Could not send verification email right now. Please check your email address and try again.',
+        message: emailError?.message || 'Could not send verification email right now. Please check your email address and try again.',
       });
     }
 
